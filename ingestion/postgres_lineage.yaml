@@ -1,0 +1,51 @@
+# =============================================================================
+# OpenMetadata Ingestion Configuration: PostgreSQL Lineage
+# =============================================================================
+# This configuration extracts lineage information from PostgreSQL views
+# and query logs to build the data lineage graph.
+#
+# Run with:
+#   docker exec -it openmetadata-ingestion \
+#     metadata ingest -c /opt/airflow/dags/ingestion/postgres_lineage.yaml
+# =============================================================================
+
+source:
+  type: Postgres
+  serviceName: postgres_warehouse
+  serviceConnection:
+    config:
+      type: Postgres
+      username: warehouse_user
+      password: warehouse_password
+      hostPort: postgres-warehouse:5432
+      database: ecommerce_dwh
+  sourceConfig:
+    config:
+      type: DatabaseLineage
+      # Include all schemas for lineage
+      schemaFilterPattern:
+        includes:
+          - raw
+          - staging
+          - mart
+          - quality
+      tableFilterPattern:
+        includes:
+          - ".*"
+      # Parse view definitions for lineage
+      includeViews: true
+      # Attempt to parse column-level lineage
+      includeColumnLevelLineage: true
+      # Query log analysis (requires pg_stat_statements extension in production)
+      # For this demo, we rely primarily on view definition parsing
+      queryLogDuration: 1  # Look back 1 day
+
+sink:
+  type: metadata-rest
+  config: {}
+
+workflowConfig:
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: no-auth

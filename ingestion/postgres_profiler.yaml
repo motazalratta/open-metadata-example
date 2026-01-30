@@ -1,0 +1,81 @@
+# =============================================================================
+# OpenMetadata Ingestion Configuration: PostgreSQL Profiler
+# =============================================================================
+# This configuration runs data profiling on the PostgreSQL data warehouse
+# to collect column-level statistics and quality metrics.
+#
+# Run with:
+#   docker exec -it openmetadata-ingestion \
+#     metadata ingest -c /opt/airflow/dags/ingestion/postgres_profiler.yaml
+# =============================================================================
+
+source:
+  type: Postgres
+  serviceName: postgres_warehouse
+  serviceConnection:
+    config:
+      type: Postgres
+      username: warehouse_user
+      password: warehouse_password
+      hostPort: postgres-warehouse:5432
+      database: ecommerce_dwh
+  sourceConfig:
+    config:
+      type: Profiler
+      # Generate sample data for preview
+      generateSampleData: true
+      # Profile all schemas
+      schemaFilterPattern:
+        includes:
+          - raw
+          - staging
+          - mart
+      # Profile all tables (be selective in production)
+      tableFilterPattern:
+        includes:
+          - ".*"
+      # Profiler configuration
+      profileSample: 100  # Sample 100% for small demo dataset
+      # Compute statistics
+      computeMetrics: true
+      # Thread pool for parallel execution
+      threadCount: 2
+      # Timeout per table (seconds)
+      timeoutSeconds: 300
+
+processor:
+  type: orm-profiler
+  config:
+    # Enable all profiler metrics
+    profiler:
+      name: default_profiler
+      # Column-level metrics
+      metrics:
+        - columnCount
+        - rowCount
+        - nullCount
+        - nullRatio
+        - uniqueCount
+        - uniqueRatio
+        - distinctCount
+        - distinctRatio
+        - min
+        - max
+        - mean
+        - sum
+        - stddev
+        - histogram
+        - firstQuartile
+        - thirdQuartile
+        - interQuartileRange
+        - median
+
+sink:
+  type: metadata-rest
+  config: {}
+
+workflowConfig:
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: no-auth

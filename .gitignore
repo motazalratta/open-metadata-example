@@ -1,0 +1,41 @@
+# Environment files with secrets
+.env.local
+.env.production
+
+# Docker volumes (if mounted locally)
+data/
+volumes/
+
+# dbt artifacts
+dbt/ecommerce_transforms/target/
+dbt/ecommerce_transforms/dbt_packages/
+dbt/ecommerce_transforms/logs/
+dbt/ecommerce_transforms/.user.yml
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.Python
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.temp
+.cache/

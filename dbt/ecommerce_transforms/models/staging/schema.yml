@@ -1,0 +1,106 @@
+# =============================================================================
+# dbt Schema Definition: Staging Layer
+# =============================================================================
+# Defines sources and staging model documentation/tests.
+# This metadata can be ingested into OpenMetadata for enhanced documentation.
+
+version: 2
+
+sources:
+  - name: raw
+    description: "Raw data layer containing source extracts from operational systems"
+    database: ecommerce_dwh
+    schema: raw
+    tables:
+      - name: customers
+        description: "Raw customer data from CRM system"
+        columns:
+          - name: customer_id
+            description: "Unique customer identifier"
+            tests:
+              - not_null
+          - name: email
+            description: "Customer email address"
+          - name: first_name
+            description: "Customer first name"
+          - name: last_name
+            description: "Customer last name"
+
+      - name: orders
+        description: "Raw order transactions from e-commerce platform"
+        columns:
+          - name: order_id
+            description: "Unique order identifier"
+            tests:
+              - not_null
+              - unique
+          - name: customer_id
+            description: "Foreign key to customers"
+
+      - name: order_items
+        description: "Raw order line items"
+        columns:
+          - name: order_item_id
+            description: "Unique line item identifier"
+            tests:
+              - not_null
+          - name: order_id
+            description: "Foreign key to orders"
+          - name: product_id
+            description: "Foreign key to products"
+
+      - name: products
+        description: "Raw product catalog data"
+        columns:
+          - name: product_id
+            description: "Unique product identifier"
+            tests:
+              - not_null
+
+models:
+  - name: stg_customers
+    description: "Cleaned and standardized customer data"
+    columns:
+      - name: customer_id
+        description: "Unique customer identifier"
+        tests:
+          - not_null
+          - unique
+      - name: full_name
+        description: "Concatenated first and last name"
+      - name: email
+        description: "Validated and lowercased email"
+        tests:
+          - not_null:
+              severity: warn
+      - name: loyalty_tier
+        description: "Standardized loyalty tier (Platinum, Gold, Silver, Bronze, Standard)"
+        tests:
+          - accepted_values:
+              values: ['Platinum', 'Gold', 'Silver', 'Bronze', 'Standard']
+
+  - name: stg_orders
+    description: "Cleaned and standardized order data"
+    columns:
+      - name: order_id
+        description: "Unique order identifier"
+        tests:
+          - not_null
+          - unique
+      - name: customer_id
+        description: "Foreign key to customers"
+        tests:
+          - not_null
+          - relationships:
+              to: ref('stg_customers')
+              field: customer_id
+              severity: warn
+      - name: order_status
+        description: "Standardized order status"
+        tests:
+          - accepted_values:
+              values: ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
+      - name: total_amount
+        description: "Total order amount in USD"
+        tests:
+          - not_null

@@ -1,0 +1,29 @@
+# =============================================================================
+# dbt Profiles Configuration
+# =============================================================================
+# Connection profiles for the ecommerce data warehouse
+
+ecommerce_warehouse:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: postgres-warehouse
+      port: 5432
+      user: warehouse_user
+      password: warehouse_password
+      dbname: ecommerce_dwh
+      schema: staging
+      threads: 4
+      keepalives_idle: 0
+
+    prod:
+      type: postgres
+      host: postgres-warehouse
+      port: 5432
+      user: warehouse_user
+      password: warehouse_password
+      dbname: ecommerce_dwh
+      schema: mart
+      threads: 4
+      keepalives_idle: 0

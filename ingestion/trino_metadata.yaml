@@ -1,0 +1,44 @@
+# =============================================================================
+# OpenMetadata Ingestion Configuration: Trino Metadata
+# =============================================================================
+# This configuration extracts metadata from Trino, demonstrating
+# query federation lineage across multiple data sources.
+#
+# Run with:
+#   docker exec -it openmetadata-ingestion \
+#     metadata ingest -c /opt/airflow/dags/ingestion/trino_metadata.yaml
+# =============================================================================
+
+source:
+  type: Trino
+  serviceName: trino_federation
+  serviceConnection:
+    config:
+      type: Trino
+      username: admin
+      hostPort: trino:8080
+      catalog: postgresql
+      # Additional catalogs can be added here
+      # For demo, we're using the postgresql catalog
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      # Include all schemas exposed by Trino
+      schemaFilterPattern:
+        includes:
+          - ".*"
+      tableFilterPattern:
+        includes:
+          - ".*"
+      includeViews: true
+      includeTables: true
+
+sink:
+  type: metadata-rest
+  config: {}
+
+workflowConfig:
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    authProvider: no-auth

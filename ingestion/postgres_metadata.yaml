@@ -1,0 +1,57 @@
+# =============================================================================
+# OpenMetadata Ingestion Configuration: PostgreSQL Metadata
+# =============================================================================
+# This configuration extracts metadata from the PostgreSQL data warehouse
+# including schemas, tables, columns, views, and their relationships.
+#
+# Run with:
+#   docker exec -it openmetadata-ingestion \
+#     metadata ingest -c /opt/airflow/dags/ingestion/postgres_metadata.yaml
+# =============================================================================
+
+source:
+  type: Postgres
+  serviceName: postgres_warehouse
+  serviceConnection:
+    config:
+      type: Postgres
+      username: warehouse_user
+      password: warehouse_password
+      hostPort: postgres-warehouse:5432
+      database: ecommerce_dwh
+      # Include all schemas for comprehensive metadata
+      # sslMode: disable  # Not needed for local docker network
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      # Include specific schemas
+      schemaFilterPattern:
+        includes:
+          - raw
+          - staging
+          - mart
+          - quality
+      # Include all tables and views
+      tableFilterPattern:
+        includes:
+          - ".*"
+      # Enable view lineage parsing
+      includeViews: true
+      includeTables: true
+      # Mark views for lineage extraction
+      markDeletedTables: true
+      markAllDeletedTables: false
+      # Include stored procedures if any
+      includeStoredProcedures: false
+
+sink:
+  type: metadata-rest
+  config: {}
+
+workflowConfig:
+  # Log level for debugging
+  loggerLevel: INFO
+  openMetadataServerConfig:
+    hostPort: http://openmetadata-server:8585/api
+    # For local demo, auth is disabled
+    authProvider: no-auth

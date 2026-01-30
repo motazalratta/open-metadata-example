@@ -1,0 +1,273 @@
+version: "3.9"
+
+# =============================================================================
+# OpenMetadata Local Demo - Complete Docker Compose Setup
+# =============================================================================
+# This configuration provides a fully local, self-contained OpenMetadata
+# environment for evaluating data lineage and observability capabilities.
+# =============================================================================
+
+volumes:
+  mysql-data:
+  elasticsearch-data:
+  postgres-warehouse-data:
+  trino-data:
+  airflow-logs:
+  openmetadata-data:
+
+networks:
+  openmetadata-network:
+    driver: bridge
+
+services:
+  # ===========================================================================
+  # OpenMetadata Infrastructure Services
+  # ===========================================================================
+
+  # MySQL - OpenMetadata Metadata Store
+  mysql:
+    image: mysql:8.0
+    container_name: openmetadata-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-openmetadata_password}
+      MYSQL_DATABASE: openmetadata_db
+      MYSQL_USER: openmetadata_user
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-openmetadata_password}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./config/mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "3306:3306"
+    networks:
+      - openmetadata-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-openmetadata_password}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+
+  # Elasticsearch - Search Backend
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.10.2
+    container_name: openmetadata-elasticsearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - cluster.name=openmetadata-cluster
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    networks:
+      - openmetadata-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -q '\"status\":\"green\"\\|\"status\":\"yellow\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  # ===========================================================================
+  # OpenMetadata Server (includes UI)
+  # ===========================================================================
+
+  openmetadata-server:
+    image: docker.io/openmetadata/server:1.3.1
+    container_name: openmetadata-server
+    restart: unless-stopped
+    environment:
+      # Database Configuration
+      DB_DRIVER_CLASS: com.mysql.cj.jdbc.Driver
+      DB_SCHEME: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_USER: openmetadata_user
+      DB_USER_PASSWORD: ${MYSQL_PASSWORD:-openmetadata_password}
+      OM_DATABASE: openmetadata_db
+
+      # Elasticsearch Configuration
+      ELASTICSEARCH_HOST: elasticsearch
+      ELASTICSEARCH_PORT: 9200
+      ELASTICSEARCH_SCHEME: http
+
+      # Server Configuration
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: 8585
+      SERVER_ADMIN_PORT: 8586
+
+      # Authentication (disabled for local demo)
+      AUTHENTICATION_PROVIDER: no-auth
+      AUTHORIZER_ENABLE_SECURE_SOCKET: "false"
+
+      # Pipeline Service Configuration
+      PIPELINE_SERVICE_CLIENT_ENABLED: "true"
+      PIPELINE_SERVICE_CLIENT_HOST: http://openmetadata-ingestion:8080
+      PIPELINE_SERVICE_CLIENT_CLASS_NAME: org.openmetadata.service.clients.pipeline.airflow.AirflowRESTClient
+
+      # Airflow Configuration
+      AIRFLOW_HOST: http://openmetadata-ingestion:8080
+      AIRFLOW_USERNAME: admin
+      AIRFLOW_PASSWORD: admin
+
+      # JWT Configuration (for API access)
+      RSA_PUBLIC_KEY_FILE_PATH: ""
+      RSA_PRIVATE_KEY_FILE_PATH: ""
+      JWT_ISSUER: open-metadata.org
+      JWT_KEY_ID: om-jwt-key
+
+      # Logging
+      LOG_LEVEL: INFO
+    volumes:
+      - openmetadata-data:/opt/openmetadata/data
+    ports:
+      - "8585:8585"
+      - "8586:8586"
+    networks:
+      - openmetadata-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:8585/api/v1/system/version || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  # ===========================================================================
+  # OpenMetadata Ingestion (Airflow-based)
+  # ===========================================================================
+
+  openmetadata-ingestion:
+    image: docker.io/openmetadata/ingestion:1.3.1
+    container_name: openmetadata-ingestion
+    restart: unless-stopped
+    environment:
+      # Airflow Configuration
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__SQL_ALCHEMY_CONN: mysql+pymysql://openmetadata_user:${MYSQL_PASSWORD:-openmetadata_password}@mysql:3306/airflow_db
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.basic_auth
+      AIRFLOW__WEBSERVER__SECRET_KEY: openmetadata_airflow_secret
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "true"
+
+      # OpenMetadata Connection
+      OPENMETADATA_SERVER_HOST: openmetadata-server
+      OPENMETADATA_SERVER_PORT: 8585
+
+      # Database connections for ingestion
+      DB_HOST: mysql
+      DB_PORT: 3306
+    volumes:
+      - ./ingestion:/opt/airflow/dags/ingestion:ro
+      - airflow-logs:/opt/airflow/logs
+    ports:
+      - "8080:8080"
+    networks:
+      - openmetadata-network
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:8080/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+
+  # ===========================================================================
+  # Data Warehouse - PostgreSQL (Primary)
+  # ===========================================================================
+  # PostgreSQL serves as our primary data warehouse with:
+  # - Multiple schemas (raw, staging, mart)
+  # - Complex table relationships
+  # - Views for lineage demonstration
+
+  postgres-warehouse:
+    image: postgres:15-alpine
+    container_name: postgres-warehouse
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: warehouse_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-warehouse_password}
+      POSTGRES_DB: ecommerce_dwh
+    volumes:
+      - postgres-warehouse-data:/var/lib/postgresql/data
+      - ./sql/raw:/docker-entrypoint-initdb.d/01-raw:ro
+      - ./sql/staging:/docker-entrypoint-initdb.d/02-staging:ro
+      - ./sql/mart:/docker-entrypoint-initdb.d/03-mart:ro
+      - ./config/postgres-init.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - openmetadata-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U warehouse_user -d ecommerce_dwh"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===========================================================================
+  # Data Warehouse - Trino (Query Federation)
+  # ===========================================================================
+  # Trino provides:
+  # - SQL query federation across multiple sources
+  # - Complex transformation lineage
+  # - Cross-database joins
+
+  trino:
+    image: trinodb/trino:435
+    container_name: trino
+    restart: unless-stopped
+    volumes:
+      - ./config/trino:/etc/trino:ro
+      - trino-data:/data/trino
+    ports:
+      - "8084:8080"
+    networks:
+      - openmetadata-network
+    depends_on:
+      postgres-warehouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "trino --execute 'SELECT 1' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # ===========================================================================
+  # Utility Services
+  # ===========================================================================
+
+  # Initialization container - runs setup scripts
+  init-services:
+    image: postgres:15-alpine
+    container_name: init-services
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-warehouse_password}
+    volumes:
+      - ./scripts:/scripts:ro
+    networks:
+      - openmetadata-network
+    depends_on:
+      postgres-warehouse:
+        condition: service_healthy
+      openmetadata-server:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Waiting for services to be fully ready..."
+        sleep 30
+        echo "Running data quality simulation scripts..."
+        /scripts/simulate-data-issues.sh || true
+        echo "Initialization complete."
+    restart: "no"
